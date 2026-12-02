@@ -25,13 +25,13 @@
         </ColorConfiguration>
         <BooleanConfiguration id="show_date" displayName="show_date_label"
             screenReaderText="show_date_label" defaultValue="TRUE" />
-        <!-- Named palettes implement the two modes without duplicating ambient layouts. -->
+        <!-- Palette slots: full body, enlarged phrase, attribution, full quote highlight. -->
         <ColorConfiguration id="aod_mode" displayName="aod_mode_label"
-            screenReaderText="aod_mode_label" defaultValue="phrase">
+            screenReaderText="aod_mode_label" defaultValue="full">
             <ColorOption id="phrase" displayName="aod_phrase_label" screenReaderText="aod_phrase_label"
-                colors="#00000000 #FFFFFFFF #00000000" />
+                colors="#00000000 #FFFFFFFF #00000000 #00000000" />
             <ColorOption id="full" displayName="aod_full_label" screenReaderText="aod_full_label"
-                colors="#FF999999 #FFFFFFFF #FF888888" />
+                colors="#FF999999 #00000000 #FF888888 #FFFFFFFF" />
         </ColorConfiguration>
     </UserConfigurations>
 
@@ -79,6 +79,10 @@
         <Group name="literature_ambient" x="0" y="0" width="450" height="450" alpha="0">
             <Variant mode="AMBIENT" target="alpha" value="255" />
             <Group name="ambient_quote" x="0" y="0" width="450" height="450" />
+            <!-- Fit and center the phrase within the same area as quote_body. -->
+            <PartText name="ambient_phrase_template" x="50" y="92" width="350" height="266">
+                <Text align="CENTER" maxLines="32" isAutoSize="TRUE" ellipsis="FALSE"><Font family="SYNC_TO_DEVICE" size="336" weight="BOLD" color="[CONFIGURATION.aod_mode.1]">time phrase</Font></Text>
+            </PartText>
         </Group>
 
         <!-- Battery stays awake-only in both ambient styles. -->

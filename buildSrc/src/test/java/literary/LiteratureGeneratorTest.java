@@ -64,6 +64,13 @@ public class LiteratureGeneratorTest {
         assertEquals(0, body.getElementsByTagName("Parameter").getLength());
     }
 
+    @Test public void sharedTextPreservesQuotesBackslashesLineBreaksAndPercent() throws Exception {
+        var generated = generate(input("00:00|midnight|At MIDNIGHT.|A \"quoted\" \\ title<br/>100% & more|O'Neil|sfw\n"
+                + "00:00|midnight|At midnight.|Other title|Other author|sfw\n"));
+        Element title = LiteratureGenerator.find(generated.face().getDocumentElement(), "PartText", "lit_1_book_title");
+        assertEquals("A \"quoted\" \\ title\n100% & more", title.getTextContent());
+    }
+
     @Test public void fitsLongMultilinePassagesAndMeasuresHighlightedText() throws Exception {
         var passage = new LiteratureGenerator.Passage(1, 0, "midnight",
                 ("A long passage with MIDNIGHT in the middle, and more words to follow. ").repeat(8)
@@ -126,7 +133,7 @@ public class LiteratureGeneratorTest {
         assertEquals("364", attribution.getAttribute("y"));
     }
 
-    @Test public void compactAmbientLayoutsKeepPersistentVisibilityAndIdenticalGeometry() throws Exception {
+    @Test public void compactAmbientLayoutsKeepPersistentVisibilityAndFullQuoteGeometry() throws Exception {
         Path source = input("00:00|a quarter past one|Before A QUARTER PAST ONE, the story continues.<br/>Later, a quarter past one again.|Book|Author|sfw\n"
                 + "00:01|two minutes|After TWO MINUTES, another passage begins.|Another book|Another author|sfw\n");
         var generated = generate(source);
@@ -135,6 +142,15 @@ public class LiteratureGeneratorTest {
         assertAmbientAlpha(active, "0");
         assertAmbientAlpha(idleParent, "255");
         assertEquals("0", idleParent.getAttribute("alpha"));
+        var configurations = generated.face().getElementsByTagName("ColorConfiguration");
+        for (int index = 0; index < configurations.getLength(); index++) {
+            Element configuration = (Element) configurations.item(index);
+            if (configuration.getAttribute("id").equals("aod_mode")) {
+                assertEquals("full", configuration.getAttribute("defaultValue"));
+                assertEquals(List.of("phrase", "full"), children(configuration, "ColorOption").stream()
+                        .map(option -> option.getAttribute("id")).toList());
+            }
+        }
         for (int minute : new int[] {0, 1}) {
             Element quote = selected(generated.face(), minute, 1);
             Element idleQuote = selectedMode(generated.face(), "ambient_phrase", minute, 1);
@@ -157,9 +173,17 @@ public class LiteratureGeneratorTest {
                     assertEquals(attribute, normal.getAttribute(attribute), idle.getAttribute(attribute));
                 }
                 assertEquals(normal.getTextContent(), idle.getTextContent());
-                assertEquals(time ? "#FFFFFFFF" : "#00000000", resolvedAodColor(generated.face(), idle, "phrase"));
+                assertEquals("#00000000", resolvedAodColor(generated.face(), idle, "phrase"));
                 assertEquals(time ? "#FFFFFFFF" : "#FF999999", resolvedAodColor(generated.face(), idle, "full"));
             }
+            Element phrase = LiteratureGenerator.find(idleQuote, "PartText", id + "_phrase_ambient");
+            Element phraseFont = (Element) phrase.getElementsByTagName("Font").item(0);
+            assertEquals(minute == 0 ? "A QUARTER PAST ONE" : "TWO MINUTES", phraseFont.getTextContent());
+            assertEquals("#FFFFFFFF", resolvedAodColor(generated.face(), phraseFont, "phrase"));
+            assertEquals("#00000000", resolvedAodColor(generated.face(), phraseFont, "full"));
+            assertTrue(Integer.parseInt(phraseFont.getAttribute("size"))
+                    > Integer.parseInt(awakeFonts.get(0).getAttribute("size")));
+            assertEquals("BOLD", phraseFont.getAttribute("weight"));
             Element title = LiteratureGenerator.find(idleQuote, "PartText", id + "_book_title_ambient");
             Element author = LiteratureGenerator.find(idleQuote, "PartText", id + "_book_author_ambient");
             assertEquals("85", title.getAttribute("x"));
@@ -187,6 +211,54 @@ public class LiteratureGeneratorTest {
             assertAmbientAlpha(LiteratureGenerator.find(generated.face().getDocumentElement(), "Group", name), "0");
         }
         assertEquals("Generated scene formatting must be removed", 2, active.getChildNodes().getLength());
+    }
+
+    @Test public void phraseOnlyFillsQuoteAreaForShortLongAndMultilinePhrases() throws Exception {
+        List<String> phrases = List.of("ONE", "MIDNIGHT", "a quarter past eleven",
+                "twenty-seven minutes before twelve", "Eleven\nminutes past\nmidnight");
+        StringBuilder source = new StringBuilder();
+        for (int index = 0; index < phrases.size(); index++) {
+            String phrase = phrases.get(index).replace("\n", "<br/>");
+            source.append("00:0").append(index).append("|").append(phrase)
+                    .append("|Before ").append(phrase).append(", after ").append(phrase)
+                    .append(".|Book|Author|sfw\n");
+        }
+        var generated = generate(input(source.toString()));
+        for (int index = 0; index < phrases.size(); index++) {
+            String phrase = phrases.get(index);
+            Element part = LiteratureGenerator.find(generated.face().getDocumentElement(), "PartText",
+                    "lit_" + (index + 1) + "_phrase_ambient");
+            Element text = firstChild(part, "Text");
+            Element font = firstChild(text, "Font");
+            assertEquals(phrase, font.getTextContent());
+            assertEquals(1, text.getElementsByTagName("Font").getLength());
+            assertEquals("TRUE", text.getAttribute("isAutoSize"));
+            assertEquals("FALSE", text.getAttribute("ellipsis"));
+            assertPhraseFitsQuoteArea(part, phrase);
+            int size = Integer.parseInt(font.getAttribute("size"));
+            // A larger font must fail somewhere: wrapping, height, or whole-word width.
+            var largerFont = new java.awt.Font(java.awt.Font.SANS_SERIF, java.awt.Font.BOLD, size + 1);
+            var context = new java.awt.font.FontRenderContext(null, true, true);
+            double widestWord = Pattern.compile("\\s+").splitAsStream(phrase)
+                    .mapToDouble(word -> largerFont.getStringBounds(word, context).getWidth()).max().orElse(0);
+            assertTrue("Phrase could be larger within the quote area: " + phrase,
+                    widestWord > 350 * 0.94 || LiteratureGenerator.measuredHeight(
+                            List.of(new LiteratureGenerator.Run(phrase, true)), size + 1, 350 * 0.94f) > 266 - 6);
+        }
+    }
+
+    private static void assertPhraseFitsQuoteArea(Element part, String phrase) {
+        int top = Integer.parseInt(part.getAttribute("y"));
+        int width = Integer.parseInt(part.getAttribute("width"));
+        int height = Integer.parseInt(part.getAttribute("height"));
+        int size = Integer.parseInt(((Element) part.getElementsByTagName("Font").item(0)).getAttribute("size"));
+        assertEquals("50", part.getAttribute("x"));
+        assertEquals(350, width);
+        assertEquals(225, top + height / 2.0, 0.5);
+        assertTrue("Text box extends above the quote area", top >= 92);
+        assertTrue("Text box extends below the quote area", top + height <= 358);
+        assertTrue("Phrase clips: " + phrase, LiteratureGenerator.measuredHeight(
+                List.of(new LiteratureGenerator.Run(phrase, true)), size, width * 0.94f) <= height - 6);
     }
     private static void assertAmbientAlpha(Element element, String value) {
         var variants = children(element, "Variant");
@@ -234,8 +306,8 @@ public class LiteratureGeneratorTest {
         // Every passage survives generation, and all substring matches preserve the whole text.
         Map<String, Element> textParts = new HashMap<>();
         var allParts = generated.face().getElementsByTagName("PartText");
-        assertEquals("Three text layouts per passage and mode, plus fallback messages and header",
-                passages.size() * 6 + 26, allParts.getLength());
+        assertEquals("Awake/full quote fields and one enlarged phrase, plus fallback messages and header",
+                passages.size() * 7 + 26, allParts.getLength());
         for (int index = 0, count = allParts.getLength(); index < count; index++) {
             Element part = (Element) allParts.item(index);
             textParts.put(part.getAttribute("name"), part);
@@ -248,6 +320,10 @@ public class LiteratureGeneratorTest {
             var runs = LiteratureGenerator.runs(passage);
             assertEquals(passage.text(), runs.stream().map(LiteratureGenerator.Run::text).reduce("", String::concat));
             assertTrue(runs.stream().anyMatch(LiteratureGenerator.Run::highlighted));
+            String phrase = runs.stream().filter(LiteratureGenerator.Run::highlighted).findFirst().orElseThrow().text();
+            Element ambientPhrase = textParts.get("lit_" + passage.line() + "_phrase_ambient");
+            assertEquals(phrase, firstChild(ambientPhrase, "Text").getTextContent());
+            assertPhraseFitsQuoteArea(ambientPhrase, phrase);
         }
         Set<String> names = new HashSet<>();
         var groups = generated.face().getElementsByTagName("Group");
@@ -277,6 +353,11 @@ public class LiteratureGeneratorTest {
                 output, output.resolve("generation.json"));
         Document face = LiteratureGenerator.readXml(Files.readString(output.resolve("raw/watchface.xml")));
         assertFalse(Files.exists(output.resolve("values/literature.xml")));
+        if (result.passageCount() > 1000) {
+            assertTrue("Shared fields must substantially reduce renderer scene objects",
+                    face.getElementsByTagName("PartText").getLength() < result.passageCount() * 3);
+        }
+        expandSharedText(face, LiteratureGenerator.parse(source));
         Element active = LiteratureGenerator.find(face.getDocumentElement(), "Group", "literature_active");
         selectionRoots.put(face, firstChild(active, "Condition"));
         Map<String, Element> roots = new HashMap<>();
@@ -286,6 +367,105 @@ public class LiteratureGeneratorTest {
         }
         modeRoots.put(face, roots);
         return new Generated(result, face);
+    }
+
+    /** Project shared runtime lookups into the selected rows so the existing layout checks apply. */
+    private static void expandSharedText(Document face, List<LiteratureGenerator.Passage> passages) throws Exception {
+        Map<String, Element> bodies = new HashMap<>();
+        var parts = face.getElementsByTagName("PartText");
+        for (int index = 0; index < parts.getLength(); index++) {
+            Element part = (Element) parts.item(index);
+            if (part.getAttribute("name").contains("_quote_body")) bodies.put(part.getAttribute("name"), part);
+        }
+        var minutes = LiteratureGenerator.byMinute(passages);
+        for (String mode : List.of("literature_active", "ambient_quote")) {
+            Element container = LiteratureGenerator.find(face.getDocumentElement(), "Group", mode);
+            var hours = children(firstChild(container, "Condition"), "Compare");
+            String suffix = mode.equals("literature_active") ? "" : "_ambient";
+            for (List<LiteratureGenerator.Passage> choices : minutes.values()) {
+                for (int day = 0; day < choices.size(); day++) {
+                    var passage = choices.get(day);
+                    Element body = bodies.get("lit_" + passage.line() + "_quote_body" + suffix);
+                    for (Element shared : children(hours.get(passage.minute() / 60), "PartText")) {
+                        Element parameter = (Element) shared.getElementsByTagName("Parameter").item(0);
+                        String value = new TextLookup(parameter.getAttribute("expression"), passage.minute() % 60, day).read();
+                        if (value.isEmpty()) continue;
+                        String role = shared.getAttribute("name").replaceFirst("shared_hour_[0-9]+(?:_ambient)?_[0-9]+_", "");
+                        Element copy = (Element) shared.cloneNode(true);
+                        copy.setAttribute("name", "lit_" + passage.line() + "_" + role + suffix);
+                        copy.getElementsByTagName("Font").item(0).setTextContent(value);
+                        body.getParentNode().appendChild(copy);
+                    }
+                }
+            }
+            for (Element hour : hours) {
+                for (Element shared : children(hour, "PartText")) hour.removeChild(shared);
+            }
+        }
+    }
+
+    /** Evaluate the generated string/ternary grammar independently of the generator. */
+    private static final class TextLookup {
+        private final String expression;
+        private final int minute;
+        private final int day;
+        private int position;
+
+        TextLookup(String expression, int minute, int day) {
+            this.expression = expression;
+            this.minute = minute;
+            this.day = day;
+        }
+
+        String read() {
+            whitespace();
+            if (expression.charAt(position) == '"') {
+                position++;
+                StringBuilder value = new StringBuilder();
+                while (expression.charAt(position) != '"') {
+                    char next = expression.charAt(position++);
+                    if (next == '\\') {
+                        next = expression.charAt(position++);
+                        next = switch (next) { case 'n' -> '\n'; case 'r' -> '\r'; case 't' -> '\t'; default -> next; };
+                    }
+                    value.append(next);
+                }
+                position++;
+                return value.toString();
+            }
+            expect("(");
+            int selector;
+            if (expression.startsWith("[MINUTE]", position)) {
+                expect("[MINUTE]");
+                selector = minute;
+            } else {
+                expect("([DAY_OF_YEAR] %");
+                selector = day % number();
+                expect(")");
+            }
+            expect("<");
+            int boundary = number();
+            expect("?");
+            String left = read();
+            expect(":");
+            String right = read();
+            expect(")");
+            return selector < boundary ? left : right;
+        }
+
+        private void whitespace() { while (position < expression.length() && Character.isWhitespace(expression.charAt(position))) position++; }
+        private void expect(String token) {
+            whitespace();
+            assertTrue("Expected " + token + " at " + position, expression.startsWith(token, position));
+            position += token.length();
+            whitespace();
+        }
+        private int number() {
+            whitespace();
+            int start = position;
+            while (position < expression.length() && Character.isDigit(expression.charAt(position))) position++;
+            return Integer.parseInt(expression.substring(start, position));
+        }
     }
 
     /** Evaluate the small generated selection grammar, including its Default branches. */

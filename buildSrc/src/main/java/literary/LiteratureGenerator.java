@@ -141,9 +141,13 @@ public final class LiteratureGenerator {
         }
         parent.removeChild(prototype);
         parent.removeChild(fallback);
-        find(face.getDocumentElement(), "Group", "ambient_quote").appendChild(ambientSelection(hours));
+        Element ambient = ambientSelection(hours);
+        find(face.getDocumentElement(), "Group", "ambient_quote").appendChild(ambient);
         inlineLiteratureText(face, strings);
+        addAmbientPhrases(face);
         flattenLiteratureGroups(face);
+        shareAuxiliaryText(hours, minutes);
+        shareAuxiliaryText(ambient, minutes);
 
         Path faceFile = output.resolve("raw/watchface.xml");
         Files.createDirectories(faceFile.getParent());
@@ -215,11 +219,162 @@ public final class LiteratureGenerator {
         for (int index = 0, count = nodes.getLength(); index < count; index++) fonts.add((Element) nodes.item(index));
         for (Element font : fonts) {
             String color = font.getAttribute("color");
-            font.setAttribute("color", color.equals("[CONFIGURATION.theme.4]") ? "#FFFFFFFF"
+            boolean quoteBody = font.getParentNode().getParentNode() instanceof Element part
+                    && part.getAttribute("name").endsWith("_quote_body_ambient");
+            font.setAttribute("color", color.equals("[CONFIGURATION.theme.4]")
+                    ? (quoteBody ? "[CONFIGURATION.aod_mode.3]" : "#FFFFFFFF")
                     : color.equals("[CONFIGURATION.theme.3]") ? "[CONFIGURATION.aod_mode.2]"
                     : "[CONFIGURATION.aod_mode.0]");
         }
         return copy;
+    }
+
+    private record PhraseLayout(int height, int size) {}
+
+    private record TextChoice(Element part, Passage passage, int choice, int count) {}
+
+    /** Keep full passages literal, but reuse identical title/author/phrase layouts within each hour. */
+    private static void shareAuxiliaryText(Element hours, Map<Integer, List<Passage>> minutes) {
+        Map<Integer, TextChoice> selections = new LinkedHashMap<>();
+        for (List<Passage> choices : minutes.values()) {
+            for (int choice = 0; choice < choices.size(); choice++) {
+                Passage passage = choices.get(choice);
+                selections.put(passage.line(), new TextChoice(null, passage, choice, choices.size()));
+            }
+        }
+        Pattern auxiliary = Pattern.compile("lit_([0-9]+)_(book_title|book_author|phrase)(?:_ambient)?");
+        for (Node node = hours.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (!(node instanceof Element hour) || !hour.getTagName().equals("Compare")) continue;
+            Map<String, List<TextChoice>> layouts = new LinkedHashMap<>();
+            var parts = hour.getElementsByTagName("PartText");
+            List<Element> auxiliaryParts = new ArrayList<>();
+            for (int index = 0; index < parts.getLength(); index++) {
+                Element part = (Element) parts.item(index);
+                Matcher match = auxiliary.matcher(part.getAttribute("name"));
+                if (!match.matches() || part.getElementsByTagName("Font").getLength() != 1) continue;
+                Element font = (Element) part.getElementsByTagName("Font").item(0);
+                Element text = (Element) font.getParentNode();
+                // Custom decorations or bindings should keep their original scene structure.
+                if (font.getChildNodes().getLength() != 1 || font.getFirstChild().getNodeType() != Node.TEXT_NODE
+                        || text.getChildNodes().getLength() != 1 || part.getChildNodes().getLength() != 1) continue;
+                String key = match.group(2) + attributes(part) + attributes(text) + attributes(font);
+                TextChoice selection = selections.get(Integer.parseInt(match.group(1)));
+                layouts.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new TextChoice(part,
+                        selection.passage(), selection.choice(), selection.count()));
+                auxiliaryParts.add(part);
+            }
+            int index = 0;
+            for (List<TextChoice> choices : layouts.values()) {
+                Element part = (Element) choices.get(0).part().cloneNode(true);
+                Matcher match = auxiliary.matcher(part.getAttribute("name"));
+                match.matches();
+                part.setAttribute("name", "shared_" + hour.getAttribute("expression") + "_" + index++ + "_" + match.group(2));
+                Map<Integer, List<String>> daily = new TreeMap<>();
+                for (TextChoice choice : choices) {
+                    List<String> values = daily.computeIfAbsent(choice.passage().minute() % 60,
+                            ignored -> new ArrayList<>(java.util.Collections.nCopies(choice.count(), "\"\"")));
+                    values.set(choice.choice(), stringLiteral(choice.part().getTextContent()));
+                }
+                List<String> minuteValues = new ArrayList<>(java.util.Collections.nCopies(60, "\"\""));
+                for (var entry : daily.entrySet()) {
+                    minuteValues.set(entry.getKey(), lookup("([DAY_OF_YEAR] % " + entry.getValue().size() + ")",
+                            entry.getValue(), 0, entry.getValue().size()));
+                }
+                Element font = (Element) part.getElementsByTagName("Font").item(0);
+                setResource(font, lookup("[MINUTE]", minuteValues, 0, minuteValues.size()));
+                hour.appendChild(part);
+            }
+            for (Element part : auxiliaryParts) part.getParentNode().removeChild(part);
+        }
+    }
+
+    private static String attributes(Element element) {
+        Map<String, String> values = new TreeMap<>();
+        var attributes = element.getAttributes();
+        for (int index = 0; index < attributes.getLength(); index++) {
+            Node attribute = attributes.item(index);
+            if (!attribute.getNodeName().equals("name")) values.put(attribute.getNodeName(), attribute.getNodeValue());
+        }
+        return values.toString();
+    }
+
+    /** Balanced lookups bound expression depth, and fold identical neighboring values. */
+    private static String lookup(String selector, List<String> values, int start, int end) {
+        if (end - start == 1) return values.get(start);
+        int middle = (start + end) / 2;
+        String left = lookup(selector, values, start, middle);
+        String right = lookup(selector, values, middle, end);
+        return left.equals(right) ? left : "(" + selector + " < " + middle + " ? " + left + " : " + right + ")";
+    }
+
+    private static String stringLiteral(String value) {
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\"";
+    }
+
+    /** Add only one text part per entry, sharing the existing minute/day selection tree. */
+    private static void addAmbientPhrases(Document face) throws IOException {
+        Element prototype = find(face.getDocumentElement(), "PartText", "ambient_phrase_template");
+        Element container = find(face.getDocumentElement(), "Group", "ambient_quote");
+        var nodes = container.getElementsByTagName("PartText");
+        List<Element> bodies = new ArrayList<>();
+        for (int index = 0; index < nodes.getLength(); index++) {
+            Element part = (Element) nodes.item(index);
+            if (part.getAttribute("name").endsWith("_quote_body_ambient")) bodies.add(part);
+        }
+        int width = Integer.parseInt(prototype.getAttribute("width"));
+        int availableHeight = Integer.parseInt(prototype.getAttribute("height"));
+        int maximum = Integer.parseInt(((Element) prototype.getElementsByTagName("Font").item(0)).getAttribute("size"));
+        Map<String, PhraseLayout> layouts = new LinkedHashMap<>();
+        for (Element body : bodies) {
+            var fonts = body.getElementsByTagName("Font");
+            String phrase = null;
+            for (int index = 0; index < fonts.getLength(); index++) {
+                Element font = (Element) fonts.item(index);
+                if (font.getAttribute("color").equals("[CONFIGURATION.aod_mode.3]")) {
+                    // Repeated highlights in the passage should appear only once in phrase mode.
+                    phrase = font.getTextContent();
+                    break;
+                }
+            }
+            if (phrase == null) throw new IOException("Missing time phrase in " + body.getAttribute("name"));
+            PhraseLayout layout = layouts.get(phrase);
+            if (layout == null) {
+                layout = fitAmbientPhrase(phrase, maximum, width, availableHeight);
+                layouts.put(phrase, layout);
+            }
+            Element part = (Element) prototype.cloneNode(true);
+            part.setAttribute("name", body.getAttribute("name").replace("_quote_body_ambient", "_phrase_ambient"));
+            part.setAttribute("y", Integer.toString(Integer.parseInt(prototype.getAttribute("y"))
+                    + (availableHeight - layout.height()) / 2));
+            part.setAttribute("height", Integer.toString(layout.height()));
+            Element font = (Element) part.getElementsByTagName("Font").item(0);
+            font.setAttribute("size", Integer.toString(layout.size()));
+            font.setTextContent(phrase);
+            body.getParentNode().appendChild(part);
+        }
+        prototype.getParentNode().removeChild(prototype);
+    }
+
+    /** Maximize bold text within the usual full-quote area, keeping whole words intact. */
+    private static PhraseLayout fitAmbientPhrase(String phrase, int maximum, int width, int availableHeight) throws IOException {
+        List<Run> runs = List.of(new Run(phrase, true));
+        Font unitFont = new Font(Font.SANS_SERIF, Font.BOLD, 1);
+        double widestWord = Pattern.compile("\\s+").splitAsStream(phrase)
+                .mapToDouble(word -> unitFont.getStringBounds(word, FONT_CONTEXT).getWidth()).max().orElse(0);
+        int low = 12;
+        int high = Math.min(maximum, (int) Math.floor(width * 0.94 / Math.max(widestWord, 0.01)));
+        int size = 0;
+        while (low <= high) {
+            int candidate = (low + high) / 2;
+            if (measuredHeight(runs, candidate, width * 0.94f) <= availableHeight - 6) {
+                size = candidate;
+                low = candidate + 1;
+            } else high = candidate - 1;
+        }
+        if (size == 0) throw new IOException("Time phrase cannot fit in ambient bounds: " + phrase);
+        int height = (int) Math.ceil(measuredHeight(runs, size, width * 0.94f) + 6);
+        return new PhraseLayout(height, size);
     }
 
     private static void suffixNames(Element element, String suffix) {
@@ -411,6 +566,9 @@ public final class LiteratureGenerator {
             factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+            // Shared lookups contain many XML-escaped string literals across the full dataset.
+            factory.setAttribute("http://www.oracle.com/xml/jaxp/properties/maxGeneralEntitySizeLimit", "1000000");
+            factory.setAttribute("http://www.oracle.com/xml/jaxp/properties/totalEntitySizeLimit", "1000000");
             return factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)));
         } catch (Exception exception) {
             throw new IOException("Could not read watch face XML", exception);
