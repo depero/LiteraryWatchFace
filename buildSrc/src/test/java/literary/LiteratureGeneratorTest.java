@@ -234,6 +234,7 @@ public class LiteratureGeneratorTest {
             assertEquals(1, text.getElementsByTagName("Font").getLength());
             assertEquals("TRUE", text.getAttribute("isAutoSize"));
             assertEquals("FALSE", text.getAttribute("ellipsis"));
+            assertEquals("CENTER", text.getAttribute("verticalAlign"));
             assertPhraseFitsQuoteArea(part, phrase);
             int size = Integer.parseInt(font.getAttribute("size"));
             // A larger font must fail somewhere: wrapping, height, or whole-word width.
@@ -254,6 +255,9 @@ public class LiteratureGeneratorTest {
         int size = Integer.parseInt(((Element) part.getElementsByTagName("Font").item(0)).getAttribute("size"));
         assertEquals("50", part.getAttribute("x"));
         assertEquals(350, width);
+        assertEquals("Native centering must use the full quote area", 92, top);
+        assertEquals(266, height);
+        assertEquals("CENTER", firstChild(part, "Text").getAttribute("verticalAlign"));
         assertEquals(225, top + height / 2.0, 0.5);
         assertTrue("Text box extends above the quote area", top >= 92);
         assertTrue("Text box extends below the quote area", top + height <= 358);

@@ -28,7 +28,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.literarywatchface"
-        minSdk = 36
+        minSdk = 37
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"

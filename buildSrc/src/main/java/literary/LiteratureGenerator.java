@@ -182,7 +182,7 @@ public final class LiteratureGenerator {
         int availableHeight = Integer.parseInt(body.getAttribute("height"));
         int size = fitSize(segments, Integer.parseInt(normal.getAttribute("size")), 12,
                 width, availableHeight, passage.line(), "passage");
-        // WFF 3 has no native vertical text alignment. Center a fitted text box
+        // Retain the original awake/full-quote placement: center a fitted box
         // within the template's main area, retaining the same clipping allowance.
         int textHeight = Math.min(availableHeight, (int) Math.ceil(
                 measuredHeight(segments, size, width * 0.94f) + Math.min(6, availableHeight * 0.025f)));
@@ -228,8 +228,6 @@ public final class LiteratureGenerator {
         }
         return copy;
     }
-
-    private record PhraseLayout(int height, int size) {}
 
     private record TextChoice(Element part, Passage passage, int choice, int count) {}
 
@@ -325,7 +323,7 @@ public final class LiteratureGenerator {
         int width = Integer.parseInt(prototype.getAttribute("width"));
         int availableHeight = Integer.parseInt(prototype.getAttribute("height"));
         int maximum = Integer.parseInt(((Element) prototype.getElementsByTagName("Font").item(0)).getAttribute("size"));
-        Map<String, PhraseLayout> layouts = new LinkedHashMap<>();
+        Map<String, Integer> sizes = new LinkedHashMap<>();
         for (Element body : bodies) {
             var fonts = body.getElementsByTagName("Font");
             String phrase = null;
@@ -338,18 +336,17 @@ public final class LiteratureGenerator {
                 }
             }
             if (phrase == null) throw new IOException("Missing time phrase in " + body.getAttribute("name"));
-            PhraseLayout layout = layouts.get(phrase);
-            if (layout == null) {
-                layout = fitAmbientPhrase(phrase, maximum, width, availableHeight);
-                layouts.put(phrase, layout);
+            Integer size = sizes.get(phrase);
+            if (size == null) {
+                size = fitAmbientPhrase(phrase, maximum, width, availableHeight);
+                sizes.put(phrase, size);
             }
             Element part = (Element) prototype.cloneNode(true);
             part.setAttribute("name", body.getAttribute("name").replace("_quote_body_ambient", "_phrase_ambient"));
-            part.setAttribute("y", Integer.toString(Integer.parseInt(prototype.getAttribute("y"))
-                    + (availableHeight - layout.height()) / 2));
-            part.setAttribute("height", Integer.toString(layout.height()));
+            // Keep the full quote-area bounds so native alignment uses the device's
+            // actual font metrics and wrapping, including any auto-size adjustment.
             Element font = (Element) part.getElementsByTagName("Font").item(0);
-            font.setAttribute("size", Integer.toString(layout.size()));
+            font.setAttribute("size", Integer.toString(size));
             font.setTextContent(phrase);
             body.getParentNode().appendChild(part);
         }
@@ -357,7 +354,7 @@ public final class LiteratureGenerator {
     }
 
     /** Maximize bold text within the usual full-quote area, keeping whole words intact. */
-    private static PhraseLayout fitAmbientPhrase(String phrase, int maximum, int width, int availableHeight) throws IOException {
+    private static int fitAmbientPhrase(String phrase, int maximum, int width, int availableHeight) throws IOException {
         List<Run> runs = List.of(new Run(phrase, true));
         Font unitFont = new Font(Font.SANS_SERIF, Font.BOLD, 1);
         double widestWord = Pattern.compile("\\s+").splitAsStream(phrase)
@@ -373,8 +370,7 @@ public final class LiteratureGenerator {
             } else high = candidate - 1;
         }
         if (size == 0) throw new IOException("Time phrase cannot fit in ambient bounds: " + phrase);
-        int height = (int) Math.ceil(measuredHeight(runs, size, width * 0.94f) + 6);
-        return new PhraseLayout(height, size);
+        return size;
     }
 
     private static void suffixNames(Element element, String suffix) {

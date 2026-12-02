@@ -1,8 +1,10 @@
 # Literary Watch Face
 
-The awake face shows a passage matching the watch's local hour and minute. Its time phrase is highlighted in a separate color, battery percentage and date appear above, and the book title and author appear below. The watch face editor's **Always-on display** setting defaults to **Full quote** (dim gray passage, bold white time phrase, and title/author), preserving the awake quote's placement. **Time phrase only** enlarges and centers the white phrase on black within the usual full-quote area. Waking restores the original full quote layout in either mode.
+This project is a showcase of my love for literature and thought it would be nifty to create a watch face based on other applications I have seen.
 
-This is a **Watch Face Format (WFF) version 3** resource-only app. Gradle parses the literature file on your computer and generates XML; Wear OS selects and renders it without an app timer or runtime CSV parser. Version 3 provides automatic text sizing. The existing minimum Android API 36 is unchanged and supports this format.
+The awake face shows a passage matching the watch's local hour and minute. Its time phrase is highlighted in a separate color, battery percentage and date appear above, and the book title and author appear below. The watch face editor's **Always-on display** setting defaults to **Full quote** (dim gray passage, bold white time phrase, and title/author), preserving the awake quote's placement. **Time phrase only** displays an enlarged white phrase centered horizontally and vertically within the usual quote area. Waking restores the original full quote layout.
+
+This is a **Watch Face Format (WFF) version 5** resource-only app, with minimum Android API 37. Gradle parses the literature file on your computer and generates XML; Wear OS selects and renders it without an app timer or runtime CSV parser. WFF 5 provides native vertical text alignment, used only for phrase-only AoD so centering follows the watch's actual font metrics and automatic sizing.
 
 ## Main files
 
@@ -29,7 +31,7 @@ HH:mm|time phrase|full passage|book title|author|sfw/nsfw
 
 Quotation marks belong to the passage; this is not a quoted RFC CSV dialect. A literal `|` inside a field is unsupported. Times must be zero-padded 24-hour values from `00:00` to `23:59`. The sixth field is ignored as requested, so all supplied content is eligible.
 
-The full passage is retained. Time-phrase matching ignores case, preserves the actual wording/case in the passage, and highlights every matching occurrence. Full passages are written as escaped XML text inside Font elements, preserving punctuation, quotes, percent signs, line breaks, and spaces between colored runs. Title, author, and enlarged AoD phrase fields share layouts within each hour, with balanced minute/day string lookups. This avoids allocating a separate scene object for every field of every passage. There is no duplicate generated Android string table. Source `<br>`, `<br/>`, and `<br />` tags become line breaks; the file's stray `<time/>` / `</time>` markers are removed.
+The full passage is retained. Time-phrase matching ignores case, preserves the actual wording/case in the passage, and highlights every matching occurrence. Static literature is written as escaped XML text inside Font elements, preserving punctuation, quotes, percent signs, line breaks, and spaces between colored runs. It does not allocate thousands of live Template/Parameter bindings or a duplicate generated Android string table. Source `<br>`, `<br/>`, and `<br />` tags become line breaks; the file's stray `<time/>` / `</time>` markers are removed.
 
 For minutes with multiple entries, the selected row is `DAY_OF_YEAR % number_of_entries`, in original file order. Selection is stable throughout that minute and rotates on different dates. It follows the watch's local date and time, independently of the 12/24-hour notation used by the fallback clock.
 
@@ -52,12 +54,13 @@ The template uses a 450 by 450 logical canvas, scaled by Wear OS. `(0, 0)` is th
 | `quote_body` | x=50, y=92, 350 by 266 | Full passage; size up to 32, fitted and vertically centered within this area during generation |
 | `book_title` | x=85, y=364, 280 by 32 | Up to size 15, up to two lines, pre-fitted with automatic sizing |
 | `book_author` | x=105, y=400, 240 by 16 | Up to size 12, pre-fitted on a separate line |
-| Generated ambient quote bodies | Same fitted bounds as their awake quote | Full quote: white time phrase, gray body and attribution; hidden in phrase-only mode |
-| `ambient_phrase_template` | x=50, y=92, 350 by 266, matching `quote_body` | Phrase-only: bold white phrase, enlarged and centered; hidden in Full quote mode |
+| Generated ambient quote bodies | Same fitted bounds as their awake quote | Phrase-only: white/transparent; Full quote: white time phrase, gray body and attribution |
 
 Keep the template's `quote_body`, `book_title`, and `book_author` names: the generator uses them to locate the fields. The two Font elements in quote_body are prototypes for ordinary and highlighted text. Keep them in that order and use the same starting size/family so inline segments scale together. Separate title and author fields give reliable line placement on the native renderer.
 
-The quote area's template bounds define its available space. For each generated passage, the text box is shortened to its measured wrapped height (including a small safety margin) and centered vertically in that area. Short passages therefore sit near the middle instead of starting at the top. Horizontal alignment remains centered. Battery, date, title, and author keep their existing positions. This uses WFF 3-compatible positioning, preserving the current device requirements.
+The quote area's template bounds define its available space. For each generated passage, the text box is shortened to its measured wrapped height (including a small safety margin) and centered vertically in that area. Short passages therefore sit near the middle instead of starting at the top. Horizontal alignment remains centered. Awake and Full quote AoD retain this existing placement; battery, date, title, and author keep their positions.
+
+Phrase-only AoD keeps the full 350 by 266 quote area at x=50, y=92. Its `Text` sets `verticalAlign="CENTER"` and `align="CENTER"`, allowing the renderer to center the actual text after wrapping and auto-sizing. It does not use the shortened passage-box estimate for placement.
 
 The generator measures Unicode wrapping, explicit line breaks, and bold highlight runs, then chooses a font size that fits with spare room for device font differences. The passage also uses `isAutoSize="TRUE"`, `maxLines="32"`, and `ellipsis="FALSE"` as a device adjustment, without deliberately truncating the quote. Some native runtimes can clip mixed-style text when relying only on auto-size, which is why the build pre-fits each entry. The body has a 12-unit minimum; an entry that cannot fit at that size fails generation with its line number. Titles fit down to size 12 and authors to size 8 when needed. Test long additions or custom fonts on your watch.
 
@@ -111,16 +114,16 @@ Open the watch face editor and choose **Always-on display**:
 
 On the watch, hold the face, choose Edit/Customize (the pencil button), and navigate to Always-on display. The project's watch_face_info.xml declares Editable=true so the editor is exposed by the face picker.
 
+- **Time phrase only**: the phrase appears once in bold white (`#FFFFFFFF`), enlarged and centered horizontally and vertically within the usual 350 by 266 quote area. Surrounding words and attribution are hidden.
 - **Full quote** (default): the passage is gray (`#FF999999`), time phrases stay bold white, and title/author are dim gray (`#FF888888`). Placement and wrapping match the awake quote.
-- **Time phrase only**: the phrase appears once in bold white (`#FFFFFFFF`), enlarged and centered within the same 350 by 266 area allotted to the usual full quote. Surrounding words and attribution are hidden. The generator fits the largest font within this area, preserving whole words and explicit line breaks, with room for device font differences and native automatic sizing. Keep the `ambient_phrase_template` bounds aligned with `quote_body` when changing the layout.
 
 Both modes use a black background. Battery and date remain awake-only. Waking restores the colored full quote in place. There is no separate large digital clock for covered minutes.
 
-Mode visibility is applied to the persistent literature_active and literature_ambient parent groups, outside all hour/minute/day Conditions. The minute-changing branches contain no ambient Variants. New quotes therefore inherit the current visibility immediately, even when the minute changes while the watch remains asleep; a wake/timeout cycle is not required. Awake and Full quote ambient selections share fitted geometry, typography, and literal passage text, with unique expression/group names. Both AoD options reuse one ambient selection tree. Shared phrase fields retain each phrase's fitted size and bounds, while a named color palette selects the full quote or enlarged phrase without per-entry visibility bindings. The awake appearance is unchanged by either AoD setting.
+Mode visibility is applied to the persistent literature_active and literature_ambient parent groups, outside all hour/minute/day Conditions. The minute-changing branches contain no ambient Variants. New quotes therefore inherit the current visibility immediately, even when the minute changes while the watch remains asleep; a wake/timeout cycle is not required. Awake and ambient selections share the same fitted geometry, typography, selection expressions, and literal text, with unique expression/group names. Both AoD options reuse one ambient selection tree: a named color palette makes the surrounding text and attribution transparent or gray. This keeps the editor's memory use lower than maintaining a separate selection tree for each option.
 
-The real watch's renderer has a smaller heap than the emulator. To leave room for both the live face and editor preview, generation strips scene-formatting whitespace and comments, flattens neutral per-entry groups, avoids per-entry visibility bindings, and shares auxiliary fields that have identical geometry and typography within each hour. With the supplied dataset, sharing reduces PartText objects from 25,408 to 8,306 while retaining every passage and its original layout. Custom-decorated fields retain their original scene structure. Literal passage spacing is preserved. Keep ambient visibility on the outer groups: Variants inside changing minute branches can reset to awake styling on minute rollover.
+The real watch's renderer has a smaller heap than the emulator. To leave room for both the live face and editor preview, generation strips scene-formatting whitespace and comments, flattens neutral per-entry groups, and avoids per-entry visibility bindings. Literal passage spacing is preserved. Keep ambient visibility on the outer groups: Variants inside changing minute branches can reset to awake styling on minute rollover.
 
-The editor option uses ColorConfiguration ID `aod_mode`, with named option IDs `phrase` and `full`. Scroll or turn the crown between Time phrase only and Full quote. Its defaultValue is `full`; saved user selections take precedence. The four palette slots are full passage body, enlarged phrase, attribution, and full passage highlight. To adjust full-quote gray levels, edit its ColorOption palettes in the template. Keep the time phrase white and keep the mode Variants on the outer groups when changing the layout.
+The editor option uses ColorConfiguration ID `aod_mode`, with named option IDs `phrase` and `full`. Scroll or turn the crown between Time phrase only and Full quote. Change its defaultValue in the template to change the initial choice; saved user selections take precedence. To adjust full-quote gray levels, edit its ColorOption palettes in the template. Keep the time phrase white and keep the mode Variants on the outer groups when changing the layout.
 
 For the eight minutes without a matching passage, the numeric fallback is still available: the awake message disappears while idle, leaving only a white numeric time in the same place as the awake fallback. Its TimeText elements use `format="hh:mm" hourFormat="SYNC_TO_DEVICE"`. For fixed 24-hour notation use `hourFormat="24"`; for 12-hour notation use `"12"`. `format="h:mm"` removes a leading hour zero. These numeric format changes do not affect literature selection. See [TimeText](https://developer.android.com/reference/wear-os/wff/clock/time-text).
 
@@ -133,14 +136,14 @@ In Android Studio, sync, select a compatible Wear OS emulator/watch, and run the
 .\gradlew.bat -p buildSrc test
 ```
 
-The tests cover record validation, exact-case highlighting, repeated phrases, Android escaping, conservative text fitting, vertical centering, identical awake/Full quote typography and wrapping, the Full quote default, enlarged phrase fitting within the usual full-quote area, ambient visibility and white phrase colors, generated references, midnight and day rotation, all 1,440 minutes on representative dates, retention of every supplied passage, and a bound on generated scene objects. Shared string lookups are evaluated independently to verify each passage's title, author, and phrase, including quotes, backslashes, line breaks, and percent signs. A malformed or missing input file stops generation.
+The tests cover record validation, exact-case highlighting, repeated phrases, Android escaping, conservative text fitting, vertical centering, identical awake/ambient typography and wrapping, ambient visibility and white phrase colors, generated references, midnight and day rotation, all 1,440 minutes on representative dates, and retention of every supplied passage. A malformed or missing input file stops generation.
 
 Use Android Studio's bundled JDK as JAVA_HOME if your terminal has no Java configured. The debug APK is `watchface/build/outputs/apk/debug/watchface-debug.apk`. The release APK is unsigned until release signing is configured.
 
 APK compilation is not a WFF schema check. Use Android Studio's WFF inspections or Google's [WFF validator](https://github.com/google/watchface/tree/main/third_party/wff) against the **generated** XML:
 
 ```powershell
-java -jar C:\path\to\wff-validator.jar 3 .\watchface\build\generated\literature\res\raw\watchface.xml
+java -jar C:\path\to\wff-validator.jar 5 .\watchface\build\generated\literature\res\raw\watchface.xml
 ```
 
 Check long passages, all three themes, the Show date toggle, missing minutes, and active/ambient transitions on your device. Logcat's runtime logs help diagnose missing fonts/resources. For publishing, also run Google's memory-footprint checks; see [WFF debugging](https://developer.android.com/training/wearables/wff/debug) and [setup](https://developer.android.com/training/wearables/wff/setup).
@@ -149,7 +152,7 @@ Check long passages, all three themes, the Show date toggle, missing minutes, an
 
 ## Project settings
 
-The template retains minSdk 36, compileSdk 37, and targetSdk 37. WFF v3 requires at least API 35, so the existing API 36 minimum remains sufficient. Check [WFF versions](https://developer.android.com/training/wearables/wff) before changing device support or copying newer XML attributes.
+The project uses minSdk 37, compileSdk 37, and targetSdk 37, with WFF v5 for native vertical text alignment. Devices must support WFF v5. Check [WFF versions](https://developer.android.com/training/wearables/wff) before changing device support or copying newer XML attributes.
 
 The displayed name is watch_face_name in strings.xml; applicationId in the module Gradle file is the installation identity. Change the example applicationId before publishing and keep it stable for subsequent updates. Increment versionCode for published updates. The manifest's hasCode=false is intentional.
 

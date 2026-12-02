@@ -79,9 +79,9 @@
         <Group name="literature_ambient" x="0" y="0" width="450" height="450" alpha="0">
             <Variant mode="AMBIENT" target="alpha" value="255" />
             <Group name="ambient_quote" x="0" y="0" width="450" height="450" />
-            <!-- Fit and center the phrase within the same area as quote_body. -->
+            <!-- Native vertical alignment centers rendered text within the quote_body area. -->
             <PartText name="ambient_phrase_template" x="50" y="92" width="350" height="266">
-                <Text align="CENTER" maxLines="32" isAutoSize="TRUE" ellipsis="FALSE"><Font family="SYNC_TO_DEVICE" size="336" weight="BOLD" color="[CONFIGURATION.aod_mode.1]">time phrase</Font></Text>
+                <Text align="CENTER" verticalAlign="CENTER" maxLines="32" isAutoSize="TRUE" ellipsis="FALSE"><Font family="SYNC_TO_DEVICE" size="336" weight="BOLD" color="[CONFIGURATION.aod_mode.1]">time phrase</Font></Text>
             </PartText>
         </Group>
 
