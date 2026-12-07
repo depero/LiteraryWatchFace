@@ -1,9 +1,16 @@
 package literary;
 
+import java.awt.BasicStroke;
+import java.awt.Color;
 import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.font.FontRenderContext;
 import java.awt.font.LineBreakMeasurer;
 import java.awt.font.TextAttribute;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
@@ -18,6 +25,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import javax.imageio.ImageIO;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.OutputKeys;
@@ -149,6 +157,7 @@ public final class LiteratureGenerator {
         shareAuxiliaryText(hours, minutes);
         shareAuxiliaryText(ambient, minutes);
 
+        writeBatteryIcons(output);
         Path faceFile = output.resolve("raw/watchface.xml");
         Files.createDirectories(faceFile.getParent());
         writeXml(face, faceFile);
@@ -167,6 +176,33 @@ public final class LiteratureGenerator {
                 + ",\n  \"missingTimes\": [" + (missing.isEmpty() ? "" : "\"" + String.join("\", \"", missing) + "\"")
                 + "]\n}\n", StandardCharsets.UTF_8);
         return result;
+    }
+
+    private static void writeBatteryIcons(Path output) throws IOException {
+        Path drawable = output.resolve("drawable");
+        Files.createDirectories(drawable);
+        // Supersampled PNGs avoid vector drawable incompatibilities in native inline text.
+        for (int level = 0; level <= 10; level++) {
+            // Bottom padding raises the painted icon to the percentage text's baseline.
+            BufferedImage image = new BufferedImage(120, 96, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D graphics = image.createGraphics();
+            try {
+                graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                graphics.setColor(Color.WHITE);
+                graphics.setStroke(new BasicStroke(5, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                graphics.draw(new RoundRectangle2D.Float(5, 8, 100, 56, 10, 10));
+                graphics.fill(new RoundRectangle2D.Float(109, 25, 8, 22, 4, 4));
+                if (level > 0) {
+                    graphics.clip(new RoundRectangle2D.Float(14, 17, 82, 38, 4, 4));
+                    graphics.fill(new Rectangle2D.Float(14, 17, 82 * level / 10f, 38));
+                }
+            } finally {
+                graphics.dispose();
+            }
+            if (!ImageIO.write(image, "png", drawable.resolve("battery_level_" + level + ".png").toFile())) {
+                throw new IOException("No PNG writer available for inline battery icons");
+            }
+        }
     }
 
     private static Element passageGroup(Document face, Element prototype, Passage passage, Map<String, String> strings)
@@ -231,9 +267,10 @@ public final class LiteratureGenerator {
 
     private record TextChoice(Element part, Passage passage, int choice, int count) {}
 
-    /** Keep full passages literal, but reuse identical title/author/phrase layouts within each hour. */
+    /** Reuse title/phrase layouts by hour and literal author names across the whole selection. */
     private static void shareAuxiliaryText(Element hours, Map<Integer, List<Passage>> minutes) {
         Map<Integer, TextChoice> selections = new LinkedHashMap<>();
+        Map<String, List<TextChoice>> authors = new LinkedHashMap<>();
         for (List<Passage> choices : minutes.values()) {
             for (int choice = 0; choice < choices.size(); choice++) {
                 Passage passage = choices.get(choice);
@@ -257,7 +294,11 @@ public final class LiteratureGenerator {
                         || text.getChildNodes().getLength() != 1 || part.getChildNodes().getLength() != 1) continue;
                 String key = match.group(2) + attributes(part) + attributes(text) + attributes(font);
                 TextChoice selection = selections.get(Integer.parseInt(match.group(1)));
-                layouts.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new TextChoice(part,
+                // Keep authors out of string-valued expressions: the native renderer can
+                // display a boolean result ("false") instead of the selected string.
+                Map<String, List<TextChoice>> target = match.group(2).equals("book_author") ? authors : layouts;
+                if (target == authors) key += "\n" + font.getTextContent();
+                target.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new TextChoice(part,
                         selection.passage(), selection.choice(), selection.count()));
                 auxiliaryParts.add(part);
             }
@@ -284,6 +325,40 @@ public final class LiteratureGenerator {
             }
             for (Element part : auxiliaryParts) part.getParentNode().removeChild(part);
         }
+        if (!authors.isEmpty()) {
+            Element authorCondition = condition(hours.getOwnerDocument());
+            int index = 0;
+            for (List<TextChoice> choices : authors.values()) {
+                Element part = (Element) choices.get(0).part().cloneNode(true);
+                String suffix = part.getAttribute("name").endsWith("_ambient") ? "_ambient" : "";
+                String name = "shared_author_" + index++ + suffix;
+                part.setAttribute("name", name);
+                branch(authorCondition, name, authorSelection(choices)).appendChild(part);
+            }
+            hours.getParentNode().appendChild(authorCondition);
+        }
+    }
+
+    /** Select literal names using the same minute/day rotation as their passages. */
+    private static String authorSelection(List<TextChoice> choices) {
+        Map<Integer, List<TextChoice>> minutes = new TreeMap<>();
+        for (TextChoice choice : choices) {
+            minutes.computeIfAbsent(choice.passage().minute(), ignored -> new ArrayList<>()).add(choice);
+        }
+        List<String> terms = new ArrayList<>();
+        for (var entry : minutes.entrySet()) {
+            List<TextChoice> daily = entry.getValue();
+            String term = "([HOUR_0_23] == " + entry.getKey() / 60 + " && [MINUTE] == " + entry.getKey() % 60;
+            if (daily.size() != daily.get(0).count()) {
+                List<String> days = new ArrayList<>();
+                for (TextChoice choice : daily) {
+                    days.add("[DAY_OF_YEAR] % " + choice.count() + " == " + choice.choice());
+                }
+                term += " && (" + String.join(" || ", days) + ")";
+            }
+            terms.add(term + ")");
+        }
+        return String.join(" || ", terms);
     }
 
     private static String attributes(Element element) {
